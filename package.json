@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "postinstall": "node -e \"const fs=require('fs');const path=require('path');const dir=path.join(process.cwd(),'node_modules','.bin');if(!fs.existsSync(dir)) process.exit(0);for(const f of fs.readdirSync(dir)){const p=path.join(dir,f);try{const st=fs.statSync(p);if(st.isFile()){fs.chmodSync(p,0o755);}}catch(e){/* ignore */}}\"",
+    "build": "node node_modules/vite/bin/vite.js build",
+    "preview": "node node_modules/vite/bin/vite.js preview"
   },
   "keywords": [],
   "author": "",
