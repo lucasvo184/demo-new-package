@@ -1,5 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Role } from '../../types/role';
+import {
+  PLATFORM_PACKAGE_CATALOG,
+  addonUnitPricesFromTemplate,
+  devicesSummaryLabel,
+  formatVndText,
+  getPlatformPackageById,
+  type PlatformPackageTemplate,
+} from '../../data/platformPackageCatalog';
+import DiabetesScreeningSurvey from './DiabetesScreeningSurvey';
+import {
+  matchDoctorsToRecommendedPackages,
+  PATIENT_SURVEY_RECOMMENDED_CATALOG_IDS_KEY,
+} from './surveyRecommendationCatalog';
+
+function readSurveyRecommendedCatalogIdsFromStorage(): string[] {
+  try {
+    const raw = sessionStorage.getItem(PATIENT_SURVEY_RECOMMENDED_CATALOG_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 type PatientScreen =
   | 'dashboard'
@@ -24,16 +48,46 @@ type Doctor = {
 
 type FixedPackage = {
   id: string;
+  catalogId: string;
   durationLabel: string;
   name: string;
   priceText: string;
   minutesCall: number;
   online: number;
   offline: number;
+  messagesIncluded: number;
+  responseTimeLabel: string;
+  monitoringPerDay: number;
   featured?: boolean;
   devices: string[];
   kind: 'fixed';
 };
+
+function templateToFixedPackage(t: PlatformPackageTemplate, featured?: boolean): FixedPackage {
+  return {
+    id: t.id,
+    catalogId: t.id,
+    kind: 'fixed',
+    durationLabel: t.durationLabel,
+    name: t.name,
+    priceText: formatVndText(t.referencePriceVnd),
+    minutesCall: t.callMinutesIncluded,
+    online: t.onlineSlotsIncluded,
+    offline: t.offlineSlotsIncluded,
+    messagesIncluded: t.messagesIncluded,
+    responseTimeLabel: t.responseTimeLabel,
+    monitoringPerDay: t.monitoringPerDayIncluded,
+    devices: [...t.devicesIncluded],
+    featured,
+  };
+}
+
+function packagesByCatalogIds(ids: string[], featuredId?: string): FixedPackage[] {
+  const set = new Set(ids);
+  return PLATFORM_PACKAGE_CATALOG.filter((t) => set.has(t.id)).map((t) =>
+    templateToFixedPackage(t, t.id === featuredId),
+  );
+}
 
 type CustomUnitPrices = {
   day: number;
@@ -97,6 +151,11 @@ function parseVndFromText(priceText: string): number {
   const digits = priceText.replace(/[^\d]/g, '');
   const n = Number(digits);
   return Number.isFinite(n) ? n : 0;
+}
+
+function minPriceTextForPackages(pkgs: FixedPackage[]): string {
+  const min = Math.min(...pkgs.map((p) => parseVndFromText(p.priceText)));
+  return `từ ${formatVnd(min)}đ`;
 }
 
 function PrimaryButton(props: {
@@ -315,8 +374,17 @@ export default function PatientFlowPage() {
     return () => window.removeEventListener('app:navigate', handler);
   }, []);
 
-  const doctors: Doctor[] = useMemo(
-    () => [
+  const doctors: Doctor[] = useMemo(() => {
+    const ltPkgs = packagesByCatalogIds(
+      ['pkg-06', 'pkg-07', 'pkg-08', 'pkg-09', 'pkg-10', 'pkg-11', 'pkg-12', 'pkg-13', 'pkg-16', 'pkg-14'],
+      'pkg-08',
+    );
+    const tvPkgs = packagesByCatalogIds(
+      ['pkg-01', 'pkg-02', 'pkg-03', 'pkg-04', 'pkg-05', 'pkg-15', 'pkg-14'],
+      'pkg-04',
+    );
+    const nkPkgs = packagesByCatalogIds(['pkg-06', 'pkg-07', 'pkg-08', 'pkg-02', 'pkg-03', 'pkg-14'], 'pkg-08');
+    return [
       {
         id: 'lt',
         initials: 'LT',
@@ -324,44 +392,9 @@ export default function PatientFlowPage() {
         specialty: 'Nội tổng quát',
         hospital: 'Bệnh viện Chợ Rẫy',
         rating: 4.8,
-        priceFromText: 'từ 90.000đ',
-        conditions: ['Nội tổng quát'],
-        packages: [
-          {
-            id: 'lt-1m',
-            kind: 'fixed',
-            durationLabel: '1 tháng',
-            name: 'Gói theo dõi chuyên sâu · 1 tháng',
-            priceText: '720.000đ',
-            minutesCall: 30,
-            online: 2,
-            offline: 1,
-            devices: ['Corsano'],
-          },
-          {
-            id: 'lt-3m',
-            kind: 'fixed',
-            durationLabel: '3 tháng',
-            name: 'Gói theo dõi chuyên sâu · 3 tháng',
-            priceText: '1.980.000đ',
-            minutesCall: 60,
-            online: 6,
-            offline: 2,
-            featured: true,
-            devices: ['Diamond Cuff'],
-          },
-          {
-            id: 'lt-6m',
-            kind: 'fixed',
-            durationLabel: '6 tháng',
-            name: 'Gói theo dõi chuyên sâu · 6 tháng',
-            priceText: '5.700.000đ',
-            minutesCall: 120,
-            online: 12,
-            offline: 4,
-            devices: ['Diamond Cuff'],
-          },
-        ],
+        priceFromText: minPriceTextForPackages(ltPkgs),
+        conditions: ['Nội tổng quát', 'Tiểu đường', 'Thai kỳ'],
+        packages: ltPkgs,
       },
       {
         id: 'tv',
@@ -370,33 +403,9 @@ export default function PatientFlowPage() {
         specialty: 'Tim mạch',
         hospital: 'Clinic Harmony',
         rating: 4.7,
-        priceFromText: 'từ 72.000đ',
-        conditions: ['Tim mạch'],
-        packages: [
-          {
-            id: 'tv-7d',
-            kind: 'fixed',
-            durationLabel: '7 ngày',
-            name: 'Gói theo dõi chuyên sâu · 7 ngày',
-            priceText: '200.000đ',
-            minutesCall: 10,
-            online: 0,
-            offline: 0,
-            devices: ['Corsano'],
-          },
-          {
-            id: 'tv-1m',
-            kind: 'fixed',
-            durationLabel: '1 tháng',
-            name: 'Gói theo dõi chuyên sâu · 1 tháng',
-            priceText: '900.000đ',
-            minutesCall: 30,
-            online: 2,
-            offline: 1,
-            featured: true,
-            devices: ['Fora 6', 'Corsano'],
-          },
-        ],
+        priceFromText: minPriceTextForPackages(tvPkgs),
+        conditions: ['Tim mạch', 'Huyết áp'],
+        packages: tvPkgs,
       },
       {
         id: 'nk',
@@ -405,37 +414,61 @@ export default function PatientFlowPage() {
         specialty: 'Thận mạn',
         hospital: 'Kidney Care',
         rating: 4.9,
-        priceFromText: 'từ 318.750đ',
-        conditions: ['Thận mạn'],
-        packages: [
-          {
-            id: 'nk-3m',
-            kind: 'fixed',
-            durationLabel: '3 tháng',
-            name: 'Gói theo dõi chuyên sâu · 3 tháng',
-            priceText: '2.850.000đ',
-            minutesCall: 60,
-            online: 6,
-            offline: 2,
-            featured: true,
-            devices: ['Diamond Cuff'],
-          },
-          {
-            id: 'nk-6m',
-            kind: 'fixed',
-            durationLabel: '6 tháng',
-            name: 'Gói theo dõi chuyên sâu · 6 tháng',
-            priceText: '5.700.000đ',
-            minutesCall: 120,
-            online: 12,
-            offline: 4,
-            devices: ['Diamond Cuff'],
-          },
-        ],
+        priceFromText: minPriceTextForPackages(nkPkgs),
+        conditions: ['Thận mạn', 'Huyết áp', 'Tiểu đường'],
+        packages: nkPkgs,
       },
-    ],
-    [],
+    ];
+  }, []);
+
+  const surveyDoctorsForSurvey = useMemo(
+    () =>
+      doctors.map((d) => ({
+        id: d.id,
+        name: d.name,
+        specialty: d.specialty,
+        hospital: d.hospital,
+        initials: d.initials,
+        packageCatalogIds: d.packages.map((p) => p.catalogId),
+      })),
+    [doctors],
   );
+
+  const [surveyRecommendedCatalogIds, setSurveyRecommendedCatalogIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (screen === 'browse') {
+      setSurveyRecommendedCatalogIds(readSurveyRecommendedCatalogIdsFromStorage());
+    }
+  }, [screen]);
+
+  const clearSurveyRecommendations = () => {
+    try {
+      sessionStorage.removeItem(PATIENT_SURVEY_RECOMMENDED_CATALOG_IDS_KEY);
+    } catch {
+      /* ignore */
+    }
+    setSurveyRecommendedCatalogIds([]);
+  };
+
+  const surveyDoctorMatchesForBrowse = useMemo(() => {
+    if (surveyRecommendedCatalogIds.length === 0) return [];
+    return matchDoctorsToRecommendedPackages(surveyDoctorsForSurvey, surveyRecommendedCatalogIds);
+  }, [surveyDoctorsForSurvey, surveyRecommendedCatalogIds]);
+
+  const surveyMatchedDoctorPackageRows = useMemo(() => {
+    return surveyDoctorMatchesForBrowse
+      .map((row) => {
+        const doctor = doctors.find((d) => d.id === row.doctor.id);
+        if (!doctor) return null;
+        const pkgs = row.matchingCatalogIds
+          .map((cid) => doctor.packages.find((p) => p.catalogId === cid))
+          .filter((p): p is FixedPackage => !!p);
+        if (pkgs.length === 0) return null;
+        return { doctor, pkgs };
+      })
+      .filter((x): x is { doctor: Doctor; pkgs: FixedPackage[] } => x != null);
+  }, [surveyDoctorMatchesForBrowse, doctors]);
 
   const [conditionFilter, setConditionFilter] = useState<string>('Tất cả');
   const [sortValue, setSortValue] = useState<string>('Phù hợp nhất ↓');
@@ -462,17 +495,6 @@ export default function PatientFlowPage() {
     { id: 'offlineAppt', label: 'Thêm offline appt', unitLabel: '+220.000đ/lần', qty: 0, unitPrice: 220000 },
   ]);
 
-  const [surveyAnswers, setSurveyAnswers] = useState({
-    smoke: 'Khó ngủ hoặc thức giữa đêm',
-    alcohol: 'Khó ngủ hoặc thức giữa đêm',
-    sleep: 'Khó ngủ hoặc thức giữa đêm',
-    heightCm: 0,
-    weightKg: 0,
-    waistCm: 0,
-  });
-
-  const [surveyStepIndex, setSurveyStepIndex] = useState(1); // step 2 of 5
-
   const [paymentMethod, setPaymentMethod] = useState<'vnpay' | 'momo' | 'bank'>('vnpay');
   const [doctorNote, setDoctorNote] = useState('');
 
@@ -481,9 +503,23 @@ export default function PatientFlowPage() {
   const featuredDoctorCards = useMemo(() => doctors.slice(0, 3), [doctors]);
 
   const browseDoctors = useMemo(() => {
-    if (conditionFilter === 'Tất cả') return doctors;
-    return doctors.filter((d) => d.specialty.includes(conditionFilter) || d.conditions.includes(conditionFilter));
-  }, [conditionFilter, doctors]);
+    let list =
+      conditionFilter === 'Tất cả'
+        ? doctors
+        : doctors.filter((d) => d.specialty.includes(conditionFilter) || d.conditions.includes(conditionFilter));
+
+    if (surveyRecommendedCatalogIds.length > 0 && sortValue === 'Phù hợp nhất ↓') {
+      const rec = new Set(surveyRecommendedCatalogIds);
+      const matchCount = (d: Doctor) => d.packages.filter((p) => rec.has(p.catalogId)).length;
+      list = [...list].sort((a, b) => {
+        const diff = matchCount(b) - matchCount(a);
+        if (diff !== 0) return diff;
+        return a.name.localeCompare(b.name, 'vi');
+      });
+    }
+
+    return list;
+  }, [conditionFilter, doctors, sortValue, surveyRecommendedCatalogIds]);
 
   const totalFixedPrice = useMemo(() => {
     if (!selectedDoctor || !selectedFixed) return 0;
@@ -516,7 +552,7 @@ export default function PatientFlowPage() {
         selectedDoctor.packages.find((p) => p.id === selectedFixed.packageId) ?? null
       );
     }
-    return doctors[0].packages.find((p) => p.id === 'lt-3m') ?? null;
+    return doctors[0].packages.find((p) => p.featured) ?? doctors[0].packages[0] ?? null;
   }, [doctors, selectedDoctor, selectedFixed]);
 
   const fixedBasePrice = useMemo(() => {
@@ -546,12 +582,17 @@ export default function PatientFlowPage() {
     setSelectedDoctor(doctor);
     setSelectedFixed({ doctorId: doctor.id, packageId: pkg.id });
     setConditionFilter('Tất cả');
-    setAddOns((p) =>
-      p.map((a) => {
+    const tpl = getPlatformPackageById(pkg.catalogId);
+    const add = addonUnitPricesFromTemplate(tpl);
+    setAddOns((prev) =>
+      prev.map((a) => {
         if (a.id === 'days') return { ...a, qty: 0 };
-        if (a.id === 'minutesCall') return { ...a, qty: pkg.minutesCall > 60 ? 0 : 10 };
-        if (a.id === 'onlineAppt') return { ...a, qty: pkg.online > 6 ? 0 : 1 };
-        if (a.id === 'offlineAppt') return { ...a, qty: pkg.offline > 2 ? 0 : 0 };
+        if (a.id === 'minutesCall')
+          return { ...a, unitPrice: add.minute, qty: pkg.minutesCall >= 20 ? 0 : 10 };
+        if (a.id === 'onlineAppt')
+          return { ...a, unitPrice: add.online, qty: pkg.online >= 4 ? 0 : 1 };
+        if (a.id === 'offlineAppt')
+          return { ...a, unitPrice: add.offline, qty: pkg.offline >= 1 ? 0 : 0 };
         return a;
       }),
     );
@@ -563,32 +604,6 @@ export default function PatientFlowPage() {
     setSelectedFixed(null);
     setCustomConfig({ days: 30, minutesCall: 30, onlineAppt: 2, offlineAppt: 1 });
     setQueryScreen('config-custom');
-  };
-
-  const SurveyDots = () => {
-    const steps = 5;
-    const completed = surveyStepIndex; // step 2 completed? we follow example
-    return (
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-        {Array.from({ length: steps }).map((_, i) => {
-          const idx = i + 1;
-          const state = idx < surveyStepIndex + 1 ? 'completed' : idx === surveyStepIndex + 1 ? 'current' : 'upcoming';
-          const bg = state === 'completed' || state === 'current' ? '#1D9E75' : '#E5E5E3';
-          return (
-            <div
-              key={idx}
-              style={{
-                width: state === 'current' ? 10 : 8,
-                height: state === 'current' ? 10 : 8,
-                borderRadius: 999,
-                background: bg,
-                border: state === 'current' ? '2px solid #E1F5EE' : 'none',
-              }}
-            />
-          );
-        })}
-      </div>
-    );
   };
 
   const Divider = () => <div style={{ height: 1, background: '#E5E5E3', marginTop: 8, marginBottom: 8 }} />;
@@ -752,21 +767,205 @@ export default function PatientFlowPage() {
             <OutlinedTealButton onClick={goSurvey} disabled={false} full={false} children="Làm khảo sát để được gợi ý" />
           </div>
 
+          {surveyRecommendedCatalogIds.length > 0 ? (
+            <div
+              style={{
+                border: '1px solid #1D9E75',
+                borderRadius: 12,
+                padding: '18px 20px',
+                marginBottom: 22,
+                background: 'linear-gradient(180deg, #F4FBF8 0%, #ffffff 52%)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: 12,
+                  marginBottom: 16,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 600, color: '#085041' }}>Bác sĩ & gói phù hợp (theo khảo sát)</div>
+                  <div style={{ fontSize: 12, color: '#5F5E5A', marginTop: 4, maxWidth: 620 }}>
+                    Kết quả tầm soát đái tháo đường — chọn gói để sang bước cấu hình. Danh sách bác sĩ bên dưới đã ưu tiên theo số gói khớp gợi ý khi sắp xếp mục Phù hợp nhất.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearSurveyRecommendations}
+                  style={{
+                    border: '0.5px solid #E5E5E3',
+                    background: '#ffffff',
+                    borderRadius: 8,
+                    padding: '8px 12px',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: '#5F5E5A',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Xóa gợi ý khảo sát
+                </button>
+              </div>
+
+              {surveyMatchedDoctorPackageRows.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+                  {surveyMatchedDoctorPackageRows.map(({ doctor, pkgs }) => (
+                    <div key={doctor.id}>
+                      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
+                        <div
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: 999,
+                            background: '#E1F5EE',
+                            color: '#085041',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 14,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {doctor.initials}
+                        </div>
+                        <div style={{ marginLeft: 10 }}>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>{doctor.name}</div>
+                          <div style={{ fontSize: 12, color: '#5F5E5A' }}>
+                            {doctor.specialty} · {doctor.hospital}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 4 }}>
+                        {pkgs.map((pkg) => (
+                          <div
+                            key={pkg.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => onSelectFixedPackage(doctor, pkg)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onSelectFixedPackage(doctor, pkg);
+                              }
+                            }}
+                            style={{
+                              minWidth: 230,
+                              border: '2px solid #1D9E75',
+                              borderRadius: 10,
+                              background: '#ffffff',
+                              padding: '14px 16px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  background: '#E1F5EE',
+                                  color: '#085041',
+                                  borderRadius: 4,
+                                  padding: '2px 8px',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                }}
+                              >
+                                Gợi ý khảo sát
+                              </span>
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  background: '#F1EFE8',
+                                  color: '#5F5E5A',
+                                  borderRadius: 4,
+                                  padding: '2px 8px',
+                                  fontSize: 11,
+                                  fontWeight: 500,
+                                }}
+                              >
+                                {pkg.durationLabel}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 14, fontWeight: 500, color: '#001f2a' }}>{pkg.name}</div>
+                            <div style={{ fontSize: 16, fontWeight: 500, color: '#1D9E75', marginTop: 4 }}>{pkg.priceText}</div>
+                            <div style={{ marginTop: 12 }}>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectFixedPackage(doctor, pkg);
+                                }}
+                                style={{
+                                  width: '100%',
+                                  background: '#1D9E75',
+                                  color: '#ffffff',
+                                  borderRadius: 6,
+                                  padding: 8,
+                                  fontSize: 12,
+                                  fontWeight: 500,
+                                  cursor: 'pointer',
+                                  border: 'none',
+                                }}
+                              >
+                                Chọn gói này
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div>
+                  <div style={{ fontSize: 13, color: '#5F5E5A', marginBottom: 10 }}>
+                    Chưa có bác sĩ demo khớp gói gợi ý — danh mục gói phù hợp kết quả khảo sát:
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: '#001f2a' }}>
+                    {surveyRecommendedCatalogIds.map((cid) => {
+                      const t = getPlatformPackageById(cid);
+                      return (
+                        <li key={cid} style={{ marginBottom: 6 }}>
+                          {t ? (
+                            <>
+                              <span style={{ fontWeight: 500 }}>{t.name}</span>
+                              <span style={{ color: '#5F5E5A' }}>
+                                {' '}
+                                — {t.durationLabel} · từ {formatVndText(t.referencePriceVnd)}
+                              </span>
+                            </>
+                          ) : (
+                            cid
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : null}
+
           {/* SURVEY NUDGE BANNER */}
-          <div style={{ background: '#E1F5EE', borderRadius: 10, padding: '14px 18px', marginBottom: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 500, color: '#085041' }}>Chưa biết chọn gói phù hợp?</div>
-              <div style={{ fontSize: 12, color: '#0F6E56', marginTop: 2 }}>
-                Trả lời 5 câu hỏi — hệ thống gợi ý gói và bác sĩ phù hợp nhất.
+          {surveyRecommendedCatalogIds.length === 0 ? (
+            <div style={{ background: '#E1F5EE', borderRadius: 10, padding: '14px 18px', marginBottom: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 500, color: '#085041' }}>Chưa biết chọn gói phù hợp?</div>
+                <div style={{ fontSize: 12, color: '#0F6E56', marginTop: 2 }}>
+                  Khảo sát tầm soát đái tháo đường — hệ thống gợi ý gói phù hợp theo hướng dẫn chuyên môn.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <PrimaryButton onClick={goSurvey} disabled={false} full={false} children="Bắt đầu khảo sát" />
+                <a href="#" onClick={(e) => { e.preventDefault(); setQueryScreen('config-fixed'); }} style={{ fontSize: 12, color: '#0F6E56', textDecoration: 'none', fontWeight: 500 }}>
+                  Bỏ qua
+                </a>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <PrimaryButton onClick={goSurvey} disabled={false} full={false} children="Bắt đầu khảo sát" />
-              <a href="#" onClick={(e) => { e.preventDefault(); setQueryScreen('config-fixed'); }} style={{ fontSize: 12, color: '#0F6E56', textDecoration: 'none', fontWeight: 500 }}>
-                Bỏ qua
-              </a>
-            </div>
-          </div>
+          ) : null}
 
           {/* FILTER BAR */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -812,12 +1011,14 @@ export default function PatientFlowPage() {
                 <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingTop: 12 }}>
                   {d.packages.map((pkg) => {
                     const isFeatured = !!pkg.featured;
+                    const isSurveySuggested =
+                      surveyRecommendedCatalogIds.length > 0 && surveyRecommendedCatalogIds.includes(pkg.catalogId);
                     return (
                       <div
                         key={pkg.id}
                         style={{
                           minWidth: 230,
-                          border: isFeatured ? '2px solid #1D9E75' : '0.5px solid #E5E5E3',
+                          border: isSurveySuggested || isFeatured ? '2px solid #1D9E75' : '0.5px solid #E5E5E3',
                           borderRadius: 10,
                           background: '#ffffff',
                           padding: '14px 16px',
@@ -825,21 +1026,34 @@ export default function PatientFlowPage() {
                         }}
                         onClick={() => onSelectFixedPackage(d, pkg)}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                           <span style={{ display: 'inline-block', background: '#F1EFE8', color: '#5F5E5A', borderRadius: 4, padding: '2px 8px', fontSize: 11, fontWeight: 500, marginBottom: 6 }}>
                             {pkg.durationLabel}
                           </span>
-                          {isFeatured ? (
-                            <span style={{ background: '#E1F5EE', color: '#085041', borderRadius: 4, padding: '1px 6px', fontSize: 10, fontWeight: 500 }}>
-                              Phổ biến nhất
-                            </span>
-                          ) : null}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'flex-end' }}>
+                            {isSurveySuggested ? (
+                              <span style={{ background: '#E1F5EE', color: '#085041', borderRadius: 4, padding: '1px 6px', fontSize: 10, fontWeight: 600 }}>
+                                Gợi ý khảo sát
+                              </span>
+                            ) : null}
+                            {isFeatured ? (
+                              <span style={{ background: '#E1F5EE', color: '#085041', borderRadius: 4, padding: '1px 6px', fontSize: 10, fontWeight: 500 }}>
+                                Phổ biến nhất
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
-                        <div style={{ fontSize: 14, fontWeight: 500, marginTop: 6, color: '#001f2a' }}>{pkg.name.replace('Gói theo dõi chuyên sâu · ', 'Gói ')}</div>
+                        <div style={{ fontSize: 14, fontWeight: 500, marginTop: 6, color: '#001f2a' }}>{pkg.name}</div>
                         <div style={{ fontSize: 16, fontWeight: 500, color: '#1D9E75', marginTop: 4 }}>{pkg.priceText}</div>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 8 }}>
                           <span style={{ border: '0.5px solid #E5E5E3', borderRadius: 4, padding: '2px 6px', fontSize: 11, color: '#5F5E5A', fontWeight: 500 }}>
-                            {pkg.minutesCall} phút
+                            {pkg.messagesIncluded} tin
+                          </span>
+                          <span style={{ border: '0.5px solid #E5E5E3', borderRadius: 4, padding: '2px 6px', fontSize: 11, color: '#5F5E5A', fontWeight: 500 }}>
+                            PH: {pkg.responseTimeLabel}
+                          </span>
+                          <span style={{ border: '0.5px solid #E5E5E3', borderRadius: 4, padding: '2px 6px', fontSize: 11, color: '#5F5E5A', fontWeight: 500 }}>
+                            {pkg.minutesCall} phút gọi
                           </span>
                           <span style={{ border: '0.5px solid #E5E5E3', borderRadius: 4, padding: '2px 6px', fontSize: 11, color: '#5F5E5A', fontWeight: 500 }}>
                             {pkg.online} online
@@ -847,13 +1061,22 @@ export default function PatientFlowPage() {
                           <span style={{ border: '0.5px solid #E5E5E3', borderRadius: 4, padding: '2px 6px', fontSize: 11, color: '#5F5E5A', fontWeight: 500 }}>
                             {pkg.offline} offline
                           </span>
+                          <span style={{ border: '0.5px solid #E5E5E3', borderRadius: 4, padding: '2px 6px', fontSize: 11, color: '#5F5E5A', fontWeight: 500 }}>
+                            Theo dõi {pkg.monitoringPerDay}/ngày
+                          </span>
                         </div>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
-                          {pkg.devices.map((x) => (
-                            <span key={x} style={{ background: '#F1EFE8', color: '#5F5E5A', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontWeight: 500 }}>
-                              {x}
+                          {pkg.devices.length > 0 ? (
+                            pkg.devices.map((x) => (
+                              <span key={x} style={{ background: '#F1EFE8', color: '#5F5E5A', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontWeight: 500 }}>
+                                {x}
+                              </span>
+                            ))
+                          ) : (
+                            <span style={{ background: '#F9F9F8', color: '#5F5E5A', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontWeight: 500 }}>
+                              {devicesSummaryLabel(pkg.devices)}
                             </span>
-                          ))}
+                          )}
                         </div>
                         <div style={{ marginTop: 12 }}>
                           <button type="button" style={{ width: '100%', background: '#1D9E75', color: '#ffffff', borderRadius: 6, padding: 8, fontSize: 12, fontWeight: 500, cursor: 'pointer' }}>
@@ -891,13 +1114,13 @@ export default function PatientFlowPage() {
                         35k đ/ngày
                       </span>
                       <span style={{ background: '#F1EFE8', color: '#5F5E5A', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontWeight: 500 }}>
-                        3k đ/phút
+                        3k đ/phút gọi
                       </span>
                       <span style={{ background: '#F1EFE8', color: '#5F5E5A', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontWeight: 500 }}>
-                        200k đ/online
+                        300k đ/online
                       </span>
                       <span style={{ background: '#F1EFE8', color: '#5F5E5A', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontWeight: 500 }}>
-                        220k đ/offline
+                        350k đ/offline
                       </span>
                     </div>
                     <div style={{ marginTop: 12 }}>
@@ -952,178 +1175,11 @@ export default function PatientFlowPage() {
       ) : null}
 
       {screen === 'survey' ? (
-        <div style={{ maxWidth: 600, margin: '0 auto', padding: 24 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <SurveyDots />
-          </div>
-          <div style={{ height: 3, background: '#E5E5E3', borderRadius: 999, marginTop: 8, position: 'relative', overflow: 'hidden' }}>
-            <div style={{ width: '40%', height: 3, background: '#1D9E75' }} />
-          </div>
-          <div style={{ textAlign: 'center', fontSize: 12, color: '#5F5E5A', marginTop: 6, marginBottom: 20 }}>
-            Bước 2 / 5 — Lối sống & yếu tố nguy cơ
-          </div>
-
-          <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 24, color: '#001f2a' }}>Lối sống & yếu tố nguy cơ</div>
-          <div style={{ fontSize: 13, color: '#5F5E5A', marginBottom: 24 }}>
-            Thông tin giúp chúng tôi đánh giá nguy cơ sức khỏe chính xác hơn.
-          </div>
-
-          {/* Q1 */}
-          <div style={{ marginBottom: 10, fontSize: 14, fontWeight: 500 }}>Bạn có hút thuốc lá không?</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
-            {['Không hút thuốc', 'Đã bỏ > 5 năm', 'Đã bỏ < 5 năm', 'Đang hút'].map((opt) => {
-              const selected = opt === 'Không hút thuốc';
-              return (
-                <button
-                  type="button"
-                  key={opt}
-                  className="text-[13px] font-medium"
-                  style={{
-                    padding: '11px 14px',
-                    borderRadius: 8,
-                    border: selected ? '1px solid #1D9E75' : '0.5px solid #E5E5E3',
-                    background: selected ? '#E1F5EE' : '#ffffff',
-                    color: selected ? '#085041' : '#001f2a',
-                    textAlign: 'left',
-                  }}
-                >
-                  {opt}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Q2 */}
-          <div style={{ marginTop: 20, marginBottom: 10, fontSize: 14, fontWeight: 500 }}>Mức độ uống rượu bia?</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
-            {['Không uống', '< 2 ly/ngày', '> 2 ly/ngày', 'Uống nhiều theo cơn'].map((opt) => {
-              const selected = opt === 'Khó ngủ hoặc thức giữa đêm';
-              return (
-                <button
-                  type="button"
-                  key={opt}
-                  style={{
-                    padding: '11px 14px',
-                    borderRadius: 8,
-                    border: selected ? '1px solid #1D9E75' : '0.5px solid #E5E5E3',
-                    background: selected ? '#E1F5EE' : '#ffffff',
-                    color: selected ? '#085041' : '#001f2a',
-                    textAlign: 'left',
-                  }}
-                >
-                  {opt}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Q3 */}
-          <div style={{ marginTop: 20, marginBottom: 10, fontSize: 14, fontWeight: 500 }}>Chất lượng giấc ngủ?</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {[
-              'Ngủ tốt, 7–8 tiếng/đêm',
-              'Khó ngủ hoặc thức giữa đêm',
-              'Ngủ dưới 6 tiếng thường xuyên',
-            ].map((opt) => {
-              const selected = opt === 'Khó ngủ hoặc thức giữa đêm';
-              return (
-                <button
-                  type="button"
-                  key={opt}
-                  style={{
-                    padding: '11px 14px',
-                    borderRadius: 8,
-                    border: selected ? '1px solid #1D9E75' : '0.5px solid #E5E5E3',
-                    background: selected ? '#E1F5EE' : '#ffffff',
-                    color: selected ? '#085041' : '#001f2a',
-                    textAlign: 'left',
-                  }}
-                >
-                  {opt}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Q4 */}
-          <div style={{ marginTop: 20, fontSize: 14, fontWeight: 500, marginBottom: 10 }}>Chỉ số cơ thể</div>
-          <div style={{ display: 'flex', gap: 12 }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, color: '#5F5E5A', marginBottom: 6 }}>Chiều cao</div>
-              <div style={{ position: 'relative' }}>
-                <input
-                  style={{ width: '100%', height: 40, border: '0.5px solid #D1D1CF', borderRadius: 8, paddingLeft: 10, paddingRight: 36, fontSize: 16, fontWeight: 500 }}
-                  defaultValue={0}
-                />
-                <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 13, color: '#5F5E5A' }}>cm</span>
-              </div>
-            </div>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, color: '#5F5E5A', marginBottom: 6 }}>Cân nặng</div>
-              <div style={{ position: 'relative' }}>
-                <input
-                  style={{ width: '100%', height: 40, border: '0.5px solid #D1D1CF', borderRadius: 8, paddingLeft: 10, paddingRight: 36, fontSize: 16, fontWeight: 500 }}
-                  defaultValue={0}
-                />
-                <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 13, color: '#5F5E5A' }}>kg</span>
-              </div>
-            </div>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, color: '#5F5E5A', marginBottom: 6 }}>Vòng eo</div>
-              <div style={{ position: 'relative' }}>
-                <input
-                  style={{ width: '100%', height: 40, border: '0.5px solid #D1D1CF', borderRadius: 8, paddingLeft: 10, paddingRight: 36, fontSize: 16, fontWeight: 500 }}
-                  defaultValue={0}
-                />
-                <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 13, color: '#5F5E5A' }}>cm</span>
-              </div>
-            </div>
-          </div>
-
-          {/* BOTTOM NAVIGATION */}
-          <div
-            style={{
-              borderTop: '0.5px solid #E5E5E3',
-              paddingTop: 16,
-              marginTop: 28,
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 12,
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-              <button
-                type="button"
-                onClick={goDashboard}
-                style={{ border: 'none', background: 'transparent', color: '#5F5E5A', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}
-              >
-                Trang chủ
-              </button>
-              <button
-                type="button"
-                onClick={() => setQueryScreen('browse')}
-                style={{ border: 'none', background: 'transparent', color: '#5F5E5A', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}
-              >
-                ← Chọn bác sĩ
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-              <a
-                href="#"
-                onClick={(e) => {
-                  e.preventDefault();
-                  goConfigSmart();
-                }}
-                style={{ color: '#5F5E5A', fontSize: 12, textDecoration: 'underline', fontWeight: 500 }}
-              >
-                Bỏ qua khảo sát
-              </a>
-              <PrimaryButton onClick={() => goConfigSmart()} disabled={false} full={false} children="Tiếp theo →" />
-            </div>
-          </div>
-        </div>
+        <DiabetesScreeningSurvey
+          goDashboard={goDashboard}
+          goBrowse={() => setQueryScreen('browse')}
+          goConfigSmart={goConfigSmart}
+        />
       ) : null}
 
       {/* For brevity, remaining screens are stubbed but keep navigation buttons usable.
@@ -1164,9 +1220,9 @@ export default function PatientFlowPage() {
             <div>
               <div style={{ background: '#F9F9F8', borderRadius: 10, padding: '14px 16px', marginBottom: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 500 }}>Gói theo dõi chuyên sâu</div>
+                  <div style={{ fontSize: 14, fontWeight: 500 }}>{fixedPkgForOrder?.name ?? 'Gói theo dõi'}</div>
                   <div style={{ fontSize: 12, color: '#5F5E5A', marginTop: 2 }}>
-                    {doctorForOrder.name} · {fixedPkgForOrder?.durationLabel ?? '3 tháng'}
+                    {doctorForOrder.name} · {fixedPkgForOrder?.durationLabel ?? '—'}
                   </div>
                 </div>
                 <a href="#" onClick={(e) => { e.preventDefault(); setQueryScreen('browse'); }} style={{ fontSize: 12, color: '#1D9E75', textDecoration: 'none', fontWeight: 500 }}>
@@ -1178,19 +1234,24 @@ export default function PatientFlowPage() {
                 <div style={{ fontSize: 13, fontWeight: 500, color: '#5F5E5A', marginBottom: 8 }}>Đã bao gồm trong gói</div>
                 <div style={{ background: '#F9F9F8', borderRadius: 10, padding: '14px 16px' }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}>
-                    {[
-                      ['Phút gọi', '60 phút'],
-                      ['Online appt.', '6 lần'],
-                      ['Offline appt.', '2 lần'],
-                      ['Tần suất', '3 lần/ngày'],
-                      ['Phản hồi', 'Trong 4 giờ'],
-                      ['Tin nhắn', 'Không giới hạn'],
-                    ].map((x) => (
-                      <div key={x[0]}>
-                        <div style={{ fontSize: 11, color: '#5F5E5A', fontWeight: 500, marginBottom: 1 }}>{x[0]}</div>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: '#001f2a' }}>{x[1]}</div>
-                      </div>
-                    ))}
+                    {fixedPkgForOrder
+                      ? (
+                          [
+                            ['Thiết bị', devicesSummaryLabel(fixedPkgForOrder.devices)],
+                            ['Tin nhắn', `${fixedPkgForOrder.messagesIncluded} lần`],
+                            ['Phản hồi tin nhắn', fixedPkgForOrder.responseTimeLabel],
+                            ['Phút gọi', `${fixedPkgForOrder.minutesCall} phút`],
+                            ['Khám online', `${fixedPkgForOrder.online} buổi`],
+                            ['Khám offline', `${fixedPkgForOrder.offline} buổi`],
+                            ['Theo dõi chỉ số', `${fixedPkgForOrder.monitoringPerDay} lần/ngày`],
+                          ] as const
+                        ).map((x) => (
+                          <div key={x[0]}>
+                            <div style={{ fontSize: 11, color: '#5F5E5A', fontWeight: 500, marginBottom: 1 }}>{x[0]}</div>
+                            <div style={{ fontSize: 13, fontWeight: 500, color: '#001f2a' }}>{x[1]}</div>
+                          </div>
+                        ))
+                      : null}
                   </div>
                 </div>
               </div>

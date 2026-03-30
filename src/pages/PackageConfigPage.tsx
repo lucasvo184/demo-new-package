@@ -2,13 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Role } from '../types/role';
 import { useCallback } from 'react';
-
-type FixedPackageId = '1m' | '3d' | '7d' | '14d' | '3m' | '6m';
+import {
+  PLATFORM_PACKAGE_CATALOG,
+  YSALUS_DEVICE_OPTIONS,
+  conditionsFromTemplate,
+  getPlatformPackageById,
+} from '../data/platformPackageCatalog';
 
 type ActivePackageForm = {
   name: string;
+  /** Thời lượng gói (bác sĩ chỉnh): ví dụ 7 ngày, 1 tháng */
+  durationLabel: string;
   shortDesc: string;
   packagePriceVnd: number;
+  messagesIncluded: number;
   frequencyPerDay: number;
   minutesCall: number;
   onlineAppointments: number;
@@ -16,6 +23,38 @@ type ActivePackageForm = {
   devices: string[];
   conditions: string[];
 };
+
+/** Bỏ tiền tố dạng "1. " / "2. " ở đầu tên gói */
+function stripLeadingOrderPrefix(name: string): string {
+  return name.replace(/^\d+\.\s*/, '').trim();
+}
+
+function seedFormFromTemplate(t: PlatformPackageTemplate): ActivePackageForm {
+  return {
+    name: stripLeadingOrderPrefix(t.name),
+    durationLabel: t.durationLabel,
+    shortDesc: `${t.category} · ${t.durationLabel}`,
+    packagePriceVnd: t.referencePriceVnd,
+    messagesIncluded: t.messagesIncluded,
+    frequencyPerDay: t.monitoringPerDayIncluded,
+    minutesCall: t.callMinutesIncluded,
+    onlineAppointments: t.onlineSlotsIncluded,
+    offlineAppointments: t.offlineSlotsIncluded,
+    devices: [...t.devicesIncluded],
+    conditions: conditionsFromTemplate(t),
+  };
+}
+
+type DoctorPackageSlot = { active: boolean; form: ActivePackageForm };
+
+function buildDefaultSlots(): Record<string, DoctorPackageSlot> {
+  return Object.fromEntries(
+    PLATFORM_PACKAGE_CATALOG.map((t) => [
+      t.id,
+      { active: true, form: seedFormFromTemplate(t) } satisfies DoctorPackageSlot,
+    ]),
+  );
+}
 
 function clampNumber(n: number) {
   if (Number.isNaN(n)) return 0;
@@ -89,47 +128,74 @@ function TextInput(props: {
   );
 }
 
-function PackageCard(props: {
-  durationLabel: string;
+function DoctorPackageRow(props: {
+  active: boolean;
+  onActiveChange: (next: boolean) => void;
   expanded: boolean;
-  summary?: string;
-  onToggle?: () => void;
+  onExpandToggle: () => void;
+  locked: boolean;
+  categoryLabel: string;
+  title: string;
+  subtitle: string;
   children?: ReactNode;
 }) {
-  const { durationLabel, summary, expanded, onToggle, children } = props;
+  const { active, onActiveChange, expanded, onExpandToggle, locked, categoryLabel, title, subtitle, children } = props;
 
-  const wrapperClassName = expanded
-    ? 'bg-surface-container-lowest rounded-[12px] active-border overflow-hidden'
-    : 'bg-surface-container-lowest/50 rounded-[12px] border-[0.5px] border-outline-variant/30 opacity-50';
+  const shell = [
+    'rounded-[12px] border-[0.5px] overflow-hidden transition-opacity',
+    active ? 'bg-surface-container-lowest border-outline-variant/40' : 'bg-surface-container-lowest/70 border-outline-variant/25 opacity-75',
+    expanded ? 'active-border' : '',
+  ].join(' ');
 
   return (
-    <div className={wrapperClassName}>
-      <div
-        className="h-[52px] flex items-center px-4 justify-between cursor-pointer"
-        onClick={() => onToggle?.()}
-        role="button"
-        aria-expanded={expanded}
-      >
-        <div className="flex items-center gap-3">
-          {expanded ? (
-            <div className="w-10 h-5 bg-primary rounded-full relative">
-              <div className="absolute right-1 top-1 bg-white w-3 h-3 rounded-full" />
-            </div>
-          ) : (
-            <div className="w-10 h-5 bg-outline-variant/30 rounded-full relative">
-              <div className="absolute left-1 top-1 bg-white w-3 h-3 rounded-full" />
-            </div>
-          )}
-          <span className="text-[14px] font-medium">{durationLabel}</span>
+    <div className={shell}>
+      <div className="min-h-[52px] flex items-center gap-3 px-3 sm:px-4 py-2">
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={active}
+            aria-label={active ? 'Đang mở bán — tắt' : 'Đang tắt — mở bán'}
+            disabled={locked}
+            onClick={() => {
+              if (locked) return;
+              onActiveChange(!active);
+            }}
+            className={[
+              'flex h-8 w-[52px] shrink-0 items-center rounded-full px-1 transition-colors',
+              'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
+              locked ? 'cursor-not-allowed opacity-40' : 'cursor-pointer',
+              active ? 'bg-primary' : 'bg-outline-variant/40',
+            ].join(' ')}
+          >
+            <span
+              aria-hidden
+              className={[
+                'pointer-events-none block h-6 w-6 rounded-full bg-white shadow-md ring-0 transition-transform duration-200 ease-out will-change-transform',
+                /* Khung 52px − padding 8px − nút 24px = 20px di chuyển (= translate-x-5) */
+                active ? 'translate-x-5' : 'translate-x-0',
+              ].join(' ')}
+            />
+          </button>
         </div>
-        <div className="flex items-center gap-4">
-          {expanded && summary ? (
-            <span className="text-[13px] text-on-surface-variant">{summary}</span>
-          ) : null}
-          <span className="material-symbols-outlined text-on-surface-variant">
-            {expanded ? 'expand_less' : 'expand_more'}
-          </span>
+        <div className="flex-1 min-w-0">
+          <div className="text-[11px] text-on-surface-variant font-medium uppercase tracking-wide">{categoryLabel}</div>
+          <div className="text-[14px] font-medium text-on-surface truncate">{title}</div>
+          <div className="text-[12px] text-on-surface-variant truncate">{subtitle}</div>
         </div>
+        <button
+          type="button"
+          disabled={locked}
+          onClick={() => {
+            if (locked) return;
+            onExpandToggle();
+          }}
+          className="shrink-0 p-2 rounded-[8px] hover:bg-surface-container-high text-on-surface-variant disabled:opacity-40"
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Thu gọn chi tiết' : 'Mở chi tiết gói'}
+        >
+          <span className="material-symbols-outlined text-[22px] leading-none">{expanded ? 'expand_less' : 'expand_more'}</span>
+        </button>
       </div>
       {expanded ? (
         <div className="p-4 border-t-[0.5px] border-outline-variant/30 space-y-4">{children}</div>
@@ -140,112 +206,29 @@ function PackageCard(props: {
 
 export default function PackageConfigPage(props: { role: Role }) {
   const { role } = props;
-  // Keep separate demo state per role to avoid "locked" screens.
   const STORAGE_KEY =
     role === 'Doctor'
-      ? 'clinicalArchitect.doctor.packageConfig.v1'
-      : 'clinicalArchitect.patient.packageConfig.v1';
+      ? 'clinicalArchitect.doctor.packageConfig.v3'
+      : 'clinicalArchitect.patient.packageConfig.v3';
   const PATIENT_REQUEST_KEY = 'clinicalArchitect.patient.packageRequest.v1';
 
-  const packageIds: FixedPackageId[] = ['1m', '3d', '7d', '14d', '3m', '6m'];
-  const durationLabels: Record<FixedPackageId, string> = {
-    '1m': '1 tháng',
-    '3d': '3 ngày',
-    '7d': '7 ngày',
-    '14d': '14 ngày',
-    '3m': '3 tháng',
-    '6m': '6 tháng',
-  };
-
-  const deviceOptions = useMemo(() => ['Corsano', 'Kardia 6L', 'Fora 6', 'Diamond Cuff'], []);
+  const deviceOptions = useMemo(() => [...YSALUS_DEVICE_OPTIONS], []);
   const conditionOptions = useMemo(
-    () => ['Tim mạch', 'Huyết áp', 'Tiểu đường', 'Thận mạn', 'Giảm cân', 'Thai kỳ'],
+    () => ['Tim mạch', 'Huyết áp', 'Tiểu đường', 'Thận mạn', 'Giảm cân', 'Thai kỳ', 'Nội tiết', 'Nội tổng quát'],
     [],
   );
 
-  const defaultPackages = useMemo<Record<FixedPackageId, ActivePackageForm>>(
-    () => ({
-      '1m': {
-        name: 'Gói Chăm sóc Toàn diện 30 ngày',
-        shortDesc:
-          'Gói theo dõi sức khỏe chuyên sâu cho bệnh nhân tim mạch và tiểu đường trong 1 tháng.',
-        packagePriceVnd: 1_000_000,
-        frequencyPerDay: 3,
-        minutesCall: 60,
-        onlineAppointments: 8,
-        offlineAppointments: 4,
-        devices: ['Corsano', 'Fora 6'],
-        conditions: ['Huyết áp', 'Tiểu đường'],
-      },
-      '3d': {
-        name: 'Gói 3 ngày',
-        shortDesc: '',
-        packagePriceVnd: 150_000,
-        frequencyPerDay: 3,
-        minutesCall: 20,
-        onlineAppointments: 3,
-        offlineAppointments: 1,
-        devices: ['Corsano', 'Fora 6'],
-        conditions: ['Huyết áp', 'Tiểu đường'],
-      },
-      '7d': {
-        name: 'Gói 7 ngày',
-        shortDesc: '',
-        packagePriceVnd: 350_000,
-        frequencyPerDay: 3,
-        minutesCall: 30,
-        onlineAppointments: 4,
-        offlineAppointments: 2,
-        devices: ['Corsano', 'Fora 6'],
-        conditions: ['Huyết áp', 'Tiểu đường'],
-      },
-      '14d': {
-        name: 'Gói 14 ngày',
-        shortDesc: '',
-        packagePriceVnd: 650_000,
-        frequencyPerDay: 3,
-        minutesCall: 45,
-        onlineAppointments: 6,
-        offlineAppointments: 3,
-        devices: ['Corsano', 'Fora 6'],
-        conditions: ['Huyết áp', 'Tiểu đường'],
-      },
-      '3m': {
-        name: 'Gói 3 tháng',
-        shortDesc: '',
-        packagePriceVnd: 2_700_000,
-        frequencyPerDay: 3,
-        minutesCall: 150,
-        onlineAppointments: 20,
-        offlineAppointments: 8,
-        devices: ['Corsano', 'Fora 6'],
-        conditions: ['Huyết áp', 'Tiểu đường'],
-      },
-      '6m': {
-        name: 'Gói 6 tháng',
-        shortDesc: '',
-        packagePriceVnd: 4_800_000,
-        frequencyPerDay: 3,
-        minutesCall: 280,
-        onlineAppointments: 35,
-        offlineAppointments: 14,
-        devices: ['Corsano', 'Fora 6'],
-        conditions: ['Huyết áp', 'Tiểu đường'],
-      },
-    }),
-    [],
-  );
+  const defaultSlots = useMemo(() => buildDefaultSlots(), []);
 
-  const [expandedPackageId, setExpandedPackageId] = useState<FixedPackageId | null>('1m');
-  const [packages, setPackages] = useState<Record<FixedPackageId, ActivePackageForm>>(
-    defaultPackages,
-  );
+  const [slots, setSlots] = useState<Record<string, DoctorPackageSlot>>(defaultSlots);
+  /** Nhiều gói có thể mở chi tiết cùng lúc; chỉ nút mũi tên thay đổi trạng thái này */
+  const [expandedById, setExpandedById] = useState<Record<string, boolean>>({});
 
   const [extra, setExtra] = useState({
     pricePerDay: 50_000,
-    pricePerMinuteCall: 10_000,
-    priceOnlineAppt: 150_000,
-    priceOfflineAppt: 300_000,
+    pricePerMinuteCall: 3_000,
+    priceOnlineAppt: 300_000,
+    priceOfflineAppt: 350_000,
   });
 
   const [dirty, setDirty] = useState(false);
@@ -261,7 +244,7 @@ export default function PackageConfigPage(props: { role: Role }) {
   const formatVnd = (n: number) => n.toLocaleString('vi-VN');
 
   const formatSummary = (form: ActivePackageForm) =>
-    `${formatVnd(form.packagePriceVnd)}đ · ${form.minutesCall} phút gọi · ${form.onlineAppointments} online · ${form.offlineAppointments} offline`;
+    `${form.durationLabel} · ${formatVnd(form.packagePriceVnd)}đ · ${form.messagesIncluded} tin · ${form.minutesCall} phút gọi · ${form.onlineAppointments} online · ${form.offlineAppointments} offline`;
 
   const pushToast = (msg: string) => {
     setToast(msg);
@@ -296,12 +279,32 @@ export default function PackageConfigPage(props: { role: Role }) {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as {
-        packages?: Record<FixedPackageId, ActivePackageForm>;
+        version?: number;
+        slots?: Record<string, DoctorPackageSlot>;
+        packageStates?: Record<string, ActivePackageForm>;
         extra?: typeof extra;
         submitted?: boolean;
       };
 
-      if (parsed?.packages) setPackages(parsed.packages);
+      if (parsed?.version === 3 && parsed.slots) {
+        setSlots(parsed.slots);
+      } else if (parsed?.version === 2 && parsed.packageStates) {
+        const next: Record<string, DoctorPackageSlot> = {};
+        for (const id of Object.keys(parsed.packageStates)) {
+          const f = parsed.packageStates[id] as ActivePackageForm & { durationLabel?: string };
+          const tpl = getPlatformPackageById(id);
+          const durationLabel = f.durationLabel ?? tpl?.durationLabel ?? '';
+          next[id] = {
+            active: true,
+            form: {
+              ...f,
+              durationLabel,
+              name: stripLeadingOrderPrefix(f.name ?? ''),
+            },
+          };
+        }
+        setSlots((cur) => ({ ...buildDefaultSlots(), ...next }));
+      }
       if (parsed?.extra) setExtra(parsed.extra);
       if (typeof parsed?.submitted === 'boolean') setSubmitted(parsed.submitted);
       setDirty(false);
@@ -320,7 +323,8 @@ export default function PackageConfigPage(props: { role: Role }) {
       window.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          packages,
+          version: 3,
+          slots,
           extra,
           submitted: false,
           savedAt: Date.now(),
@@ -348,7 +352,8 @@ export default function PackageConfigPage(props: { role: Role }) {
       window.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          packages,
+          version: 3,
+          slots,
           extra,
           submitted: true,
           savedAt: Date.now(),
@@ -362,15 +367,10 @@ export default function PackageConfigPage(props: { role: Role }) {
     }
   };
 
-  const expandedForm = expandedPackageId ? packages[expandedPackageId] : null;
   const exampleTotal = useMemo(() => {
-    const base = packages['1m'].packagePriceVnd;
-    return (
-      base +
-      10 * extra.pricePerMinuteCall +
-      1 * extra.priceOnlineAppt
-    );
-  }, [extra.priceOnlineAppt, extra.pricePerMinuteCall, packages]);
+    const ref = slots['pkg-08']?.form.packagePriceVnd ?? 1_799_000;
+    return ref + 10 * extra.pricePerMinuteCall + 1 * extra.priceOnlineAppt;
+  }, [extra.priceOnlineAppt, extra.pricePerMinuteCall, slots]);
 
   const statusText = submitted ? 'Đã gửi duyệt' : dirty ? 'Chưa lưu thay đổi' : 'Đã lưu nháp';
   const saveDisabled = locked || !dirty;
@@ -422,35 +422,59 @@ export default function PackageConfigPage(props: { role: Role }) {
 
       <main className="max-w-[760px] mx-auto pt-8 px-4 sm:px-0">
         <header className="mb-4">
-          <h2 className="text-[15px] font-medium text-on-surface">Gói cố định</h2>
+          <h2 className="text-[15px] font-medium text-on-surface">Gói theo dõi</h2>
           <p className="text-[12px] text-on-surface-variant">
-            Mỗi kỳ hạn là một gói độc lập. Bật và mở rộng để cấu hình chi tiết.
+            Bật/tắt công tắc để kích hoạt gói — có thể bật nhiều gói cùng lúc. Nhấn mũi tên để xem và chỉnh chi tiết từng
+            gói.
           </p>
         </header>
 
         <div className="space-y-[10px] mb-12">
-          {packageIds.map((id) => {
-            const isExpanded = expandedPackageId === id;
-            const form = packages[id];
+          {PLATFORM_PACKAGE_CATALOG.map((tpl) => {
+            const id = tpl.id;
+            const slot = slots[id];
+            if (!slot) return null;
+            const form = slot.form;
+            const expanded = !!expandedById[id];
             return (
-              <PackageCard
+              <DoctorPackageRow
                 key={id}
-                durationLabel={durationLabels[id]}
-                expanded={isExpanded}
-                summary={isExpanded ? formatSummary(form) : undefined}
-                onToggle={() => {
-                  if (locked) return;
-                  setExpandedPackageId((cur) => (cur === id ? null : id));
+                active={slot.active}
+                onActiveChange={(next) => {
+                  setSlots((p) => ({ ...p, [id]: { ...p[id], active: next } }));
+                  markDirty();
                 }}
+                expanded={expanded}
+                onExpandToggle={() => setExpandedById((p) => ({ ...p, [id]: !p[id] }))}
+                locked={locked}
+                categoryLabel={tpl.category}
+                title={stripLeadingOrderPrefix(form.name)}
+                subtitle={formatSummary(form)}
               >
-                {isExpanded ? (
-                  <div className="grid grid-cols-1 gap-4">
+                <div className="grid grid-cols-1 gap-4">
                     <TextInput
                       label="Tên gói"
                       value={form.name}
                       disabled={locked}
                       onChange={(next) => {
-                        setPackages((p) => ({ ...p, [id]: { ...p[id], name: next } }));
+                        setSlots((p) => ({
+                          ...p,
+                          [id]: { ...p[id], form: { ...p[id].form, name: stripLeadingOrderPrefix(next) } },
+                        }));
+                        markDirty();
+                      }}
+                    />
+
+                    <TextInput
+                      label="Thời lượng gói"
+                      value={form.durationLabel}
+                      disabled={locked}
+                      placeholder="Ví dụ: 7 ngày, 14 ngày, 1 tháng"
+                      onChange={(next) => {
+                        setSlots((p) => ({
+                          ...p,
+                          [id]: { ...p[id], form: { ...p[id].form, durationLabel: next } },
+                        }));
                         markDirty();
                       }}
                     />
@@ -465,9 +489,9 @@ export default function PackageConfigPage(props: { role: Role }) {
                         value={form.shortDesc}
                         disabled={locked}
                         onChange={(e) => {
-                          setPackages((p) => ({
+                          setSlots((p) => ({
                             ...p,
-                            [id]: { ...p[id], shortDesc: e.target.value },
+                            [id]: { ...p[id], form: { ...p[id].form, shortDesc: e.target.value } },
                           }));
                           markDirty();
                         }}
@@ -481,24 +505,45 @@ export default function PackageConfigPage(props: { role: Role }) {
                         suffix="đ"
                         disabled={locked}
                         onChange={(next) => {
-                          setPackages((p) => ({ ...p, [id]: { ...p[id], packagePriceVnd: next } }));
+                          setSlots((p) => ({
+                            ...p,
+                            [id]: { ...p[id], form: { ...p[id].form, packagePriceVnd: next } },
+                          }));
                           markDirty();
                         }}
                       />
                       <NumberInput
-                        label="Tần suất theo dõi"
+                        label="Tin nhắn (trong gói)"
+                        value={form.messagesIncluded}
+                        suffix="lần"
+                        prClass="pr-12"
+                        disabled={locked}
+                        onChange={(next) => {
+                          setSlots((p) => ({
+                            ...p,
+                            [id]: { ...p[id], form: { ...p[id].form, messagesIncluded: next } },
+                          }));
+                          markDirty();
+                        }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <NumberInput
+                        label="Tần suất theo dõi chỉ số"
                         value={form.frequencyPerDay}
                         suffix="lần/ngày"
                         prClass="pr-16"
                         disabled={locked}
                         onChange={(next) => {
-                          setPackages((p) => ({
+                          setSlots((p) => ({
                             ...p,
-                            [id]: { ...p[id], frequencyPerDay: next },
+                            [id]: { ...p[id], form: { ...p[id].form, frequencyPerDay: next } },
                           }));
                           markDirty();
                         }}
                       />
+                      <div />
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -509,20 +554,23 @@ export default function PackageConfigPage(props: { role: Role }) {
                         prClass="pr-12"
                         disabled={locked}
                         onChange={(next) => {
-                          setPackages((p) => ({ ...p, [id]: { ...p[id], minutesCall: next } }));
+                          setSlots((p) => ({
+                            ...p,
+                            [id]: { ...p[id], form: { ...p[id].form, minutesCall: next } },
+                          }));
                           markDirty();
                         }}
                       />
                       <NumberInput
-                        label="Online appointment"
+                        label="Khám online"
                         value={form.onlineAppointments}
-                        suffix="lần"
+                        suffix="buổi"
                         prClass="pr-12"
                         disabled={locked}
                         onChange={(next) => {
-                          setPackages((p) => ({
+                          setSlots((p) => ({
                             ...p,
-                            [id]: { ...p[id], onlineAppointments: next },
+                            [id]: { ...p[id], form: { ...p[id].form, onlineAppointments: next } },
                           }));
                           markDirty();
                         }}
@@ -531,15 +579,15 @@ export default function PackageConfigPage(props: { role: Role }) {
 
                     <div className="grid grid-cols-2 gap-4">
                       <NumberInput
-                        label="Offline appointment"
+                        label="Khám offline"
                         value={form.offlineAppointments}
-                        suffix="lần"
+                        suffix="buổi"
                         prClass="pr-12"
                         disabled={locked}
                         onChange={(next) => {
-                          setPackages((p) => ({
+                          setSlots((p) => ({
                             ...p,
-                            [id]: { ...p[id], offlineAppointments: next },
+                            [id]: { ...p[id], form: { ...p[id].form, offlineAppointments: next } },
                           }));
                           markDirty();
                         }}
@@ -561,11 +609,14 @@ export default function PackageConfigPage(props: { role: Role }) {
                               disabled={locked}
                               onClick={() => {
                                 if (locked) return;
-                                setPackages((p) => ({
+                                setSlots((p) => ({
                                   ...p,
                                   [id]: {
                                     ...p[id],
-                                    devices: toggleInArray(p[id].devices, device),
+                                    form: {
+                                      ...p[id].form,
+                                      devices: toggleInArray(p[id].form.devices, device),
+                                    },
                                   },
                                 }));
                                 markDirty();
@@ -597,11 +648,14 @@ export default function PackageConfigPage(props: { role: Role }) {
                               disabled={locked}
                               onClick={() => {
                                 if (locked) return;
-                                setPackages((p) => ({
+                                setSlots((p) => ({
                                   ...p,
                                   [id]: {
                                     ...p[id],
-                                    conditions: toggleInArray(p[id].conditions, label),
+                                    form: {
+                                      ...p[id].form,
+                                      conditions: toggleInArray(p[id].form.conditions, label),
+                                    },
                                   },
                                 }));
                                 markDirty();
@@ -618,9 +672,8 @@ export default function PackageConfigPage(props: { role: Role }) {
                         })}
                       </div>
                     </div>
-                  </div>
-                ) : null}
-              </PackageCard>
+                </div>
+              </DoctorPackageRow>
             );
           })}
         </div>
